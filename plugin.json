@@ -1,0 +1,21 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "social-poster",
+  "version": "1.2.0",
+  "description": "Connect your hosted Social Poster service to publish videos to TikTok and Instagram with explicit user approval.",
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "displayName": "Social Poster",
+        "shortDescription": "TikTok and Instagram posting",
+        "longDescription": "Manage connected accounts, retrieve TikTok publishing options, submit TikTok videos and check processing status, and prepare and publish Instagram Reels through your own hosted Social Poster server. Hosting and platform authorization are required.",
+        "category": "Productivity",
+        "capabilities": [
+          "Interactive"
+        ],
+        "defaultPrompt": "List my connected social media accounts."
+      }
+    }
+  },
+  "license": "MIT"
+}
