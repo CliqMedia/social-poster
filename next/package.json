@@ -1,0 +1,16 @@
+{
+  "name": "social-poster-staging",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "start": "node start.js",
+    "test": "cd .. && node --test next/*.test.js tests/bridge.test.js"
+  },
+  "dependencies": {
+    "openid-client": "^6.0.0"
+  }
+}
