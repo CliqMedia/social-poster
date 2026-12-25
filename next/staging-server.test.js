@@ -1,0 +1,52 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync,rmSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { IdentityStore } from './identity-store.js';
+import { WorkspaceStore } from './workspace-store.js';
+import { stagingServer } from './staging-server.js';
+
+test('staging server binds login, social OAuth and account API to authenticated workspace; rejects cross-origin and replay',async t=>{
+ const directory=mkdtempSync(join(tmpdir(),'sp-staging-'));
+ const identity=new IdentityStore(':memory:');
+ const workspaces=new WorkspaceStore({directory,masterKey:randomBytes(32).toString('hex')});
+ let person='alice',exchanges=0;
+ const oidc={start:async()=>({url:'https://identity.example/authorize',checks:{state:'test'}}),finish:async(_url,checks)=>{assert.equal(checks.state,'test');return {issuer:'https://identity.example',subject:person}}};
+ const social={available:p=>p==='tiktok',authorize:(_p,state)=>'https://provider.example/oauth?state='+state,exchange:async()=>{exchanges++;return {platform:'tiktok',accountId:'same-provider-id',username:'sample',token:'fake-provider-token'}}};
+ const server=stagingServer({identity,workspaces,oidc,social,baseUrl:'https://stage.example/',previewFile:new URL('./public/index.html',import.meta.url)});
+ await new Promise(r=>server.listen(0,'127.0.0.1',r));
+ t.after(async()=>{await new Promise(r=>server.close(r));identity.close();rmSync(directory,{recursive:true,force:true})});
+ const origin='http://127.0.0.1:'+server.address().port;
+ const req=(path,{headers={},...options}={})=>fetch(origin+path,{redirect:'manual',headers,...options});
+ assert.equal((await req('/api/accounts')).status,401);
+ assert.equal((await req('/auth/callback')).status,400);
+ const login=async()=>{
+  const init=await req('/auth/login');assert.equal(init.status,303);
+  const cookie=init.headers.getSetCookie()[0].split(';')[0];assert.match(cookie,/^__Host-sp-login=/);assert.match(init.headers.getSetCookie()[0],/HttpOnly; Secure; SameSite=Lax/);
+  const result=await req('/auth/callback?code=fake',{headers:{cookie}});assert.equal(result.status,303);
+  assert.equal((await req('/auth/callback?code=fake',{headers:{cookie}})).status,400);
+  return result.headers.getSetCookie().find(c=>c.startsWith('__Host-sp-session=')).split(';')[0];
+ };
+ const a=await login();person='bob';const b=await login();
+ assert.notEqual(a,b);
+ assert.equal((await req('/social/connect/tiktok',{method:'POST',headers:{cookie:a,origin:'https://evil.example'}})).status,403);
+ const connect=async cookie=>{
+  const r=await req('/social/connect/tiktok',{method:'POST',headers:{cookie,origin:'https://stage.example'}});assert.equal(r.status,303);
+  return new URL(r.headers.get('location')).searchParams.get('state');
+ };
+ const stolen=await connect(a);
+ assert.equal((await req('/social/callback/tiktok?code=fake&state='+stolen,{headers:{cookie:b}})).status,400);
+ assert.equal(exchanges,0);
+ const valid=await connect(a);
+ assert.equal((await req('/social/callback/tiktok?code=fake&state='+valid,{headers:{cookie:a}})).status,303);
+ assert.equal((await req('/social/callback/tiktok?code=fake&state='+valid,{headers:{cookie:a}})).status,400);
+ const accountResponse=await req('/api/accounts?workspace=bogus',{headers:{cookie:a}});
+ assert.deepEqual(await accountResponse.json(),{accounts:[{platform:'tiktok',accountId:'same-provider-id',username:'sample'}]});
+ assert.deepEqual(await (await req('/api/accounts',{headers:{cookie:b}})).json(),{accounts:[]});
+ assert.equal((await req('/auth/logout',{method:'POST',headers:{cookie:a,origin:'https://stage.example'}})).status,303);
+ assert.equal((await req('/api/accounts',{headers:{cookie:a}})).status,401);
+ assert.equal((await req('/api/accounts',{headers:{cookie:b}})).status,200);
+ assert.equal(exchanges,1);
+});
