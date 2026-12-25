@@ -1,0 +1,18 @@
+import { mkdirSync, chmodSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { WorkspaceStore } from './workspace-store.js';
+import { IdentityStore } from './identity-store.js';
+import { configuredOidc } from './oidc.js';
+import { socialProviders } from './social.js';
+import { stagingServer } from './staging-server.js';
+const env=process.env;
+if(env.STAGING_MODE!=='true')throw new Error('Explicit STAGING_MODE=true is required');
+for(const key of ['PUBLIC_BASE_URL','OIDC_ISSUER','OIDC_CLIENT_ID','OIDC_CLIENT_SECRET','WORKSPACE_MASTER_KEY','STAGING_DATA_DIR'])if(!env[key])throw new Error('Missing setting: '+key);
+const directory=resolve(env.STAGING_DATA_DIR);
+mkdirSync(directory,{recursive:true,mode:0o700});chmodSync(directory,0o700);
+const identity=new IdentityStore(join(directory,'identities.sqlite'));
+const workspaces=new WorkspaceStore({directory:join(directory,'workspaces'),masterKey:env.WORKSPACE_MASTER_KEY});
+const oidc=await configuredOidc({issuer:env.OIDC_ISSUER,clientId:env.OIDC_CLIENT_ID,clientSecret:env.OIDC_CLIENT_SECRET,baseUrl:env.PUBLIC_BASE_URL});
+const server=stagingServer({identity,workspaces,oidc,social:socialProviders(env,env.PUBLIC_BASE_URL),baseUrl:env.PUBLIC_BASE_URL,previewFile:fileURLToPath(new URL('./public/index.html',import.meta.url)),logger:console.error});
+server.listen(Number(env.PORT)||3000,()=>console.log('Social Poster staging server ready (live publishing disabled)'));
